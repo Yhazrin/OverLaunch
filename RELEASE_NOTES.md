@@ -1,3 +1,15 @@
+# OverLaunch 0.5.0-beta.5
+
+- 安装引导改用固定布局和圆角步骤卡片，切换步骤时标题、导航和按钮位置不随内容跳动。
+- Wine 与战网下载显示进度；修复国服战网安装器的官方下载地址。
+- 保留从零安装和导入已有容器两种方式。
+
+下载 `OverLaunch-0.5.0-beta.5-arm64.dmg` 后，把 OverLaunch 拖到 Applications，再打开安装引导。需要 Apple Silicon、macOS 14+ 和 Rosetta 2。公开包不包含 Wine、战网安装器、游戏或账号；引导会联网下载 Wine 和官方国服战网安装器，游戏在战网内下载。
+
+这是未经 Apple 公证的预发布。首次打开提示见 [安装说明](https://github.com/Yhazrin/OverLaunch/blob/v0.5.0-beta.5/docs/INSTALL.md)。下载校验值见随附的 `SHA256SUMS`。实际战网登录和游戏实战仍需在收件设备上验证。
+
+---
+
 # OverLaunch 0.5.0-beta.4
 
 修复安装引导强制要求已有游戏容器的问题，并为 Wine 初始化增加进程超时及后台输出隔离，避免首次准备无限等待。默认提供“全新安装战网与游戏”，保留已有容器导入。

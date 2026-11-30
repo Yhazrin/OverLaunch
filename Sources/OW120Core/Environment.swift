@@ -20,18 +20,28 @@ public actor EnvironmentService {
     public static let patchHash = "8d4e778ff9868883a064d7b9bfb372ed6e286e4233f60c053075ca983b2bc256"
     public init(layout: Layout = Layout()) { self.layout = layout }
 
+    private func importBundledGameIfNeeded() throws {
+        let destination = layout.bottle.appendingPathComponent("drive_c/Program Files (x86)/Overwatch")
+        guard !fm.fileExists(atPath: destination.appendingPathComponent("_retail_/Overwatch.exe").path),
+              let source = Bundle.main.resourceURL?.appendingPathComponent("GameFiles/Overwatch"),
+              fm.fileExists(atPath: source.appendingPathComponent("_retail_/Overwatch.exe").path) else { return }
+        try Command.clone(source, to: destination)
+    }
+
     public func battleNetInstalled() -> Bool {
         fm.fileExists(atPath: layout.bottle.appendingPathComponent("drive_c/Program Files (x86)/Battle.net/Battle.net.exe").path)
     }
 
-    public func installBattleNet(progress: @Sendable (String) -> Void = { _ in }) async throws {
+    public func installBattleNet(downloadProgress: @escaping @Sendable (DownloadProgress) -> Void = { _ in }, progress: @Sendable (String) -> Void = { _ in }) async throws {
         let lock = try OperationLock(layout.root); defer { withExtendedLifetime(lock) {} }
         guard layout.isSoju && layout.isPrepared else { throw OWError.message("请先创建独立运行环境。") }
         try requireStopped()
         try verifyRuntime()
+        try importBundledGameIfNeeded()
         let installer = layout.bottle.appendingPathComponent("drive_c/OverLaunch/Battle.net-Setup.exe")
         progress("正在从官方下载国服战网安装程序…")
-        try await BattleNetInstaller.download(to: installer)
+        try await BattleNetInstaller.download(to: installer, downloadProgress: downloadProgress)
+        progress("正在检查安装器并打开战网安装窗口…")
         try requireStopped()
         let log = layout.root.appendingPathComponent("Logs/battlenet-install.log")
         try fm.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -183,7 +193,7 @@ public actor EnvironmentService {
         progress("独立运行时签名校验通过")
     }
 
-    public func prepareFreeRuntime(archive: URL, sourceBottle: URL? = nil, engineArchive: URL? = nil, repair: Bool = false, freshInstall: Bool = false, progress: @Sendable (String) -> Void = { _ in }) async throws {
+    public func prepareFreeRuntime(archive: URL, sourceBottle: URL? = nil, engineArchive: URL? = nil, repair: Bool = false, freshInstall: Bool = false, downloadProgress: @escaping @Sendable (DownloadProgress) -> Void = { _ in }, progress: @Sendable (String) -> Void = { _ in }) async throws {
         let lock = try OperationLock(layout.root); defer { withExtendedLifetime(lock) {} }
         try requireStopped()
         // A prepared legacy runtime can still need its first Soju game import.
@@ -192,8 +202,9 @@ public actor EnvironmentService {
         let selected = resolveForLaunch(launchProfile())
         let installer = CommunityInstaller(layout: layout)
         try await installer.install(source: freshInstall ? nil : (sourceBottle ?? detectBottle()), graphicsArchive: archive,
-                                    localEngineArchive: engineArchive, replaceRuntime: repair, freshInstall: freshInstall, progress: progress)
+                                    localEngineArchive: engineArchive, replaceRuntime: repair, freshInstall: freshInstall, downloadProgress: downloadProgress, progress: progress)
         try requireStopped()
+        try importBundledGameIfNeeded()
         if firstImport { try configureBattleNetBrowser(resetForNewInstallation: true) }
         try applyProfileUnlocked(selected, includeGameFiles: true)
         try verifyRuntime()
@@ -363,6 +374,7 @@ public actor EnvironmentService {
         guard layout.isPrepared else { throw OWError.message("请先准备独立环境。") }
         try requireStopped()
         try verifyRuntime()
+        try importBundledGameIfNeeded()
         if layout.isCommunity, let graphicsProbe { try requireSystemGraphics(helper: graphicsProbe) }
         do { _ = try warmShaderCacheUnlocked() }
         catch {

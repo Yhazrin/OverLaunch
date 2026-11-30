@@ -29,21 +29,26 @@ struct CommunityInstaller {
         try Command.run("/usr/bin/tar", ["-xf", archive.path, "-C", destination.path])
     }
 
-    private func engineArchive(localArchive: URL?, progress: @Sendable (String) -> Void) async throws -> URL {
+    private func engineArchive(localArchive: URL?, downloadProgress: @escaping @Sendable (DownloadProgress) -> Void, progress: @Sendable (String) -> Void) async throws -> URL {
         let cache = layout.root.appendingPathComponent("Downloads/soju-engine-v1.5.tar.xz")
         if let localArchive {
             guard try Command.sha256(localArchive) == Self.engineHash else { throw OWError.message("免费引擎归档校验失败。") }
             return localArchive
+        }
+        if let bundled = Bundle.main.resourceURL?.appendingPathComponent("soju-engine-v1.5.tar.xz"),
+           fm.fileExists(atPath: bundled.path) {
+            progress("正在校验包内 Wine 运行组件（无需下载）…")
+            guard try Command.sha256(bundled) == Self.engineHash else { throw OWError.message("包内 Wine 引擎校验失败，请重新复制分享包。") }
+            return bundled
         }
         if fm.fileExists(atPath: cache.path), try Command.sha256(cache) == Self.engineHash { return cache }
         progress("正在下载免费运行组件（约 367 MB）…")
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 60
         configuration.timeoutIntervalForResource = 1800
-        let session = URLSession(configuration: configuration)
-        defer { session.invalidateAndCancel() }
-        let (temporary, response) = try await session.download(from: Self.engineURL)
+        let (temporary, response) = try await DownloadProgressDelegate.download(from: Self.engineURL, configuration: configuration, report: downloadProgress)
         defer { try? fm.removeItem(at: temporary) }
+        progress("正在校验运行组件完整性…")
         guard let response = response as? HTTPURLResponse, response.statusCode == 200,
               try Command.sha256(temporary) == Self.engineHash else { throw OWError.message("免费引擎下载不完整或校验失败，请重试。") }
         try fm.createDirectory(at: cache.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -53,7 +58,7 @@ struct CommunityInstaller {
     }
 
     func install(source: URL?, graphicsArchive: URL, localEngineArchive: URL? = nil,
-                 replaceRuntime: Bool = false, freshInstall: Bool = false, progress: @Sendable (String) -> Void) async throws {
+                 replaceRuntime: Bool = false, freshInstall: Bool = false, downloadProgress: @escaping @Sendable (DownloadProgress) -> Void = { _ in }, progress: @Sendable (String) -> Void) async throws {
         guard try Command.sha256(graphicsArchive) == EnvironmentService.patchHash else { throw OWError.message("图形组件校验失败，请重新下载 OW120。") }
         let community = layout.community
         let engine = community.appendingPathComponent("soju26")
@@ -78,7 +83,7 @@ struct CommunityInstaller {
         let needsEngine = replaceRuntime || !fm.fileExists(atPath: engine.appendingPathComponent("bin/wine").path)
         let stagedEngine = staging.appendingPathComponent("engine")
         if needsEngine {
-            let archive = try await engineArchive(localArchive: localEngineArchive, progress: progress)
+            let archive = try await engineArchive(localArchive: localEngineArchive, downloadProgress: downloadProgress, progress: progress)
             progress("正在校验并安装免费引擎…")
             try extract(archive, to: stagedEngine)
             for name in ["wine", "wineserver"] { try Command.run("/usr/bin/codesign", ["--verify", "--strict", stagedEngine.appendingPathComponent("bin/" + name).path]) }

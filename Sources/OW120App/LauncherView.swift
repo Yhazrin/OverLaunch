@@ -59,30 +59,40 @@ struct LauncherView: View {
             ZStack {
                 VStack(spacing: 0) {
                     navigation
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 26) {
-                            alerts
-                            if page != .home {
-                                HStack(alignment: .firstTextBaseline, spacing: 16) {
-                                    GameDisplayText(text: page.englishTitle, size: compact ? 40 : 50)
-                                        .accessibilityHidden(true)
-                                    Text(page.title).font(LauncherTheme.chineseHeading(32)).accessibilityAddTraits(.isHeader)
+                    GeometryReader { contentGeometry in
+                        if page == .home && model.setupVisible {
+                            // The viewport, not a step's intrinsic height, owns the guide frame.
+                            setupGuide
+                                .frame(maxWidth: 880, maxHeight: 720, alignment: .topLeading)
+                                .padding(compact ? 22 : 36)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                        } else {
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: 26) {
+                                    alerts
+                                    if page != .home {
+                                        HStack(alignment: .firstTextBaseline, spacing: 16) {
+                                            GameDisplayText(text: page.englishTitle, size: compact ? 40 : 50)
+                                                .accessibilityHidden(true)
+                                            Text(page.title).font(LauncherTheme.chineseHeading(32)).accessibilityAddTraits(.isHeader)
+                                        }
+                                    }
+                                    switch page {
+                                    case .home: homePage
+                                    case .picture: picturePage
+                                    case .performance: performancePage
+                                    case .appearance: appearancePage
+                                    case .tools: toolsPage
+                                    }
                                 }
-                            }
-                            switch page {
-                            case .home: homePage
-                            case .picture: picturePage
-                            case .performance: performancePage
-                            case .appearance: appearancePage
-                            case .tools: toolsPage
-                            }
+                                .id(page).transition(.opacity)
+                                .frame(maxWidth: 1120, alignment: .leading)
+                                .padding(compact ? 22 : 36)
+                                .frame(maxWidth: .infinity, alignment: .top)
+                            }.scrollIndicators(.never)
                         }
-                        .id(page).transition(.opacity)
-                        .frame(maxWidth: 1120, alignment: .leading)
-                        .padding(compact ? 22 : 36)
-                        .frame(maxWidth: .infinity, alignment: .top)
+                    }
 
-                    }.scrollIndicators(.never)
                 }
                 GameSelectPortalLayer(host: selectHost)
             }
@@ -155,9 +165,8 @@ struct LauncherView: View {
         VStack(spacing: 12) {
             if let issue = model.startupIssue { notice(issue.title, detail: issue.detail) }
             if let error = model.error { notice("操作未完成", detail: error) }
-            if model.busy {
-                HStack(spacing: 12) { ProgressView().controlSize(.small); Text(model.status).font(LauncherTheme.uiFont(13, weight: .regular)).textSelection(.enabled) }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            if model.busy && !(page == .home && model.setupVisible) {
+                SetupProgressView(status: model.status, download: model.downloadProgress)
             }
         }
     }
@@ -168,20 +177,20 @@ struct LauncherView: View {
             if page != .tools { Button("查看工具箱") { page = .tools }.buttonStyle(OverButtonStyle(kind: .quiet)) }
         }.padding(18).frame(maxWidth: .infinity, alignment: .leading).background(LauncherTheme.surface)
     }
+    private var setupGuide: some View {
+        SetupGuideView(model: model, compact: compact) {
+            VStack(spacing: 5) {
+                configurationPicker; resolutionPicker; renderScalePicker
+                if customOutput {
+                    GameNumberField(title: "宽度", value: profileBinding(\.width))
+                    GameNumberField(title: "高度", value: profileBinding(\.height))
+                }
+                GameSelect(title: "帧率目标", selection: profileBinding(\.targetFPS), choices: [120, 144, 165, 240].map { GameChoice($0, "\($0) FPS") }, compact: compact)
+            }
+        }
+    }
     private var homePage: some View {
         VStack(alignment: .leading, spacing: 28) {
-            if model.setupVisible {
-                SetupGuideView(model: model, compact: compact) {
-                    VStack(spacing: 5) {
-                        configurationPicker; resolutionPicker; renderScalePicker
-                        if customOutput {
-                            GameNumberField(title: "宽度", value: profileBinding(\.width))
-                            GameNumberField(title: "高度", value: profileBinding(\.height))
-                        }
-                        GameSelect(title: "帧率目标", selection: profileBinding(\.targetFPS), choices: [120, 144, 165, 240].map { GameChoice($0, "\($0) FPS") }, compact: compact)
-                    }
-                }
-            } else {
             launchPanel
             if ready { homeLaunchSettings }
             heroRoster
@@ -190,7 +199,6 @@ struct LauncherView: View {
                 VStack(alignment: .leading, spacing: 24) { homePerformance; Divider(); deviceInformation }
             } else {
                 HStack(alignment: .top, spacing: 44) { homePerformance; deviceInformation }
-            }
             }
         }
     }
@@ -238,7 +246,7 @@ struct LauncherView: View {
                     target: "\(model.savedProfile.targetFPS) FPS"
                 )
             } else if model.hasLoaded {
-                Text("首次下载运行组件约 367 MB").font(LauncherTheme.uiFont(12))
+                Text("首次准备运行组件约 367 MB").font(LauncherTheme.uiFont(12))
                     .foregroundStyle(LauncherTheme.muted).padding(16).frame(maxWidth: .infinity, alignment: .leading)
             }
         }.frame(maxWidth: .infinity, alignment: .leading)

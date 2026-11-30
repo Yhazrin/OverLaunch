@@ -65,6 +65,18 @@ enum CLI {
                 try await assets.apply(selected)
                 try AppearanceStore(root: layout.root).save(selected, catalog: assets.catalog)
                 print("已保存应用图标：" + id)
+            case "--bundle-status":
+                let resources = Bundle.main.resourceURL!
+                let version = Bundle.main.object(forInfoDictionaryKey: "OverLaunchReleaseVersion") as? String ?? "development"
+                print("SHARE_VERSION=\(version)")
+                var missing: [String] = []
+                for (name, path) in [("WINE", "soju-engine-v1.5.tar.xz"), ("BATTLENET_INSTALLER", "Battle.net-Setup.exe"), ("GAME", "GameFiles/Overwatch/_retail_/Overwatch.exe")] {
+                    let file = resources.appendingPathComponent(path)
+                    let found = FileManager.default.fileExists(atPath: file.path)
+                    print("\(name)=\(found ? "FOUND" : "MISSING") path=\(file.path)")
+                    if !found { missing.append(name) }
+                }
+                if !missing.isEmpty { throw OWError.message("未内置：" + missing.joined(separator: ", ")) }
             case "--doctor":
                 let data = try JSONEncoder().encode(await env.inspect()); print(String(decoding: data, as: UTF8.self))
             case "--prepare", "--prepare-fresh":
@@ -72,13 +84,13 @@ enum CLI {
                 let source = sourceIndex.flatMap { args.indices.contains($0 + 1) ? URL(fileURLWithPath: args[$0 + 1]) : nil }
                 let engineIndex = args.firstIndex(of: "--engine-archive")
                 let engine = engineIndex.flatMap { args.indices.contains($0 + 1) ? URL(fileURLWithPath: args[$0 + 1]) : nil }
-                try await env.prepareFreeRuntime(archive: Assets.archive, sourceBottle: source, engineArchive: engine, freshInstall: args.first == "--prepare-fresh") { progress($0) }
+                try await env.prepareFreeRuntime(archive: Assets.archive, sourceBottle: source, engineArchive: engine, freshInstall: args.first == "--prepare-fresh", progress: { progress($0) })
             case "--smoke-test": print(try await env.smokeTest())
             case "--verify-runtime": try await env.verifyRuntime(); print("PRIVATE_RUNTIME_SIGNATURE_VALID")
             case "--repair-runtime":
                 let index = args.firstIndex(of: "--engine-archive")
                 let engine = index.flatMap { args.indices.contains($0 + 1) ? URL(fileURLWithPath: args[$0 + 1]) : nil }
-                try await env.prepareFreeRuntime(archive: Assets.archive, engineArchive: engine, repair: true) { progress($0) }
+                try await env.prepareFreeRuntime(archive: Assets.archive, engineArchive: engine, repair: true, progress: { progress($0) })
             case "--health":
                 for check in await env.healthChecks() { print("\(check.state.rawValue): \(check.title) — \(check.detail)") }
                 if let issue = await env.startupIssue() { print("\(issue.title): \(issue.detail)") }

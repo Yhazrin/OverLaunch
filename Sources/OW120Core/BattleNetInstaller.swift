@@ -24,16 +24,9 @@ enum FreshPrefix {
     }
 }
 
-private final class SecureInstallerDownload: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(request.url?.scheme == "https" ? request : nil)
-    }
-}
-
 enum BattleNetInstaller {
     // Official rolling installer: not redistributed and deliberately not treated as a pinned runtime artifact.
-    static let downloadURL = URL(string: "https://downloader.battlenet.com.cn/download/getInstaller?os=win&installer=Battle.net-Setup.exe")!
+    static let downloadURL = URL(string: "https://downloader.battlenet.com.cn/download/getInstallerForGame?os=win&gameProgram=BATTLENET_APP&version=Live")!
 
     static func validateExecutable(_ file: URL) throws {
         let handle = try FileHandle(forReadingFrom: file)
@@ -51,17 +44,27 @@ enum BattleNetInstaller {
         guard try handle.read(upToCount: 4) == Data([0x50, 0x45, 0, 0]) else { throw OWError.message("战网安装程序格式无效。") }
     }
 
-    static func download(to destination: URL) async throws {
+    static func download(to destination: URL, downloadProgress: @escaping @Sendable (DownloadProgress) -> Void = { _ in }) async throws {
+        // Personal sharing build carries the unmodified official installer, never a user's bottle.
+        if let bundled = Bundle.main.resourceURL?.appendingPathComponent("Battle.net-Setup.exe"),
+           FileManager.default.fileExists(atPath: bundled.path) {
+            try validateExecutable(bundled)
+            try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = try Data(contentsOf: bundled)
+            try data.write(to: destination, options: .atomic)
+            downloadProgress(DownloadProgress(receivedBytes: Int64(data.count), totalBytes: Int64(data.count)))
+            return
+        }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 60
         configuration.timeoutIntervalForResource = 900
-        let session = URLSession(configuration: configuration, delegate: SecureInstallerDownload(), delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
-        let (temporary, response) = try await session.download(from: downloadURL)
+        let (temporary, response) = try await DownloadProgressDelegate.download(from: downloadURL, configuration: configuration, report: downloadProgress)
         defer { try? FileManager.default.removeItem(at: temporary) }
         guard let response = response as? HTTPURLResponse, response.statusCode == 200, response.url?.scheme == "https" else {
             throw OWError.message("官方战网安装器下载失败，请检查网络后重试。")
         }
+        let size = Int64((try FileManager.default.attributesOfItem(atPath: temporary.path)[.size] as? NSNumber)?.int64Value ?? 0)
+        downloadProgress(DownloadProgress(receivedBytes: size, totalBytes: size))
         try validateExecutable(temporary)
         let fm = FileManager.default
         try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)

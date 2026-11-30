@@ -13,6 +13,7 @@ final class LauncherModel {
     var hasLoaded = false
     var session: SessionInfo?
     var snapshot: TelemetrySnapshot?
+    var downloadProgress: DownloadProgress?
     var busy = false
     var running = false
     var status = "正在检查游戏环境…"
@@ -65,12 +66,27 @@ final class LauncherModel {
         }
     }
     func perform(_ action: @escaping @MainActor () async throws -> Void) {
-        guard !busy else { return }; busy = true; error = nil
-        Task { defer { busy = false }; do { try await action() } catch { self.error = error.localizedDescription; status = "操作未完成" } }
+        guard !busy else { return }; busy = true; error = nil; downloadProgress = nil
+        Task { defer { busy = false; downloadProgress = nil }; do { try await action() } catch { self.error = error.localizedDescription; status = "操作未完成" } }
+    }
+    private func updateSetupStatus(_ message: String) {
+        status = message
+        if !isDownloading { downloadProgress = nil }
+    }
+    private var isDownloading: Bool {
+        status.hasPrefix("正在下载") || status.hasPrefix("正在从官方下载")
+    }
+    private var receiveDownloadProgress: @Sendable (DownloadProgress) -> Void {
+        { [weak self] value in
+            Task { @MainActor in
+                guard let self, self.busy, self.isDownloading else { return }
+                self.downloadProgress = value
+            }
+        }
     }
     func prepare() {
         perform {
-            try await self.environment.prepareFreeRuntime(archive: Assets.archive, sourceBottle: self.sourceBottle) { message in Task { @MainActor in self.status = message } }
+            try await self.environment.prepareFreeRuntime(archive: Assets.archive, sourceBottle: self.sourceBottle, downloadProgress: self.receiveDownloadProgress) { message in Task { @MainActor in self.updateSetupStatus(message) } }
             await self.refresh()
         }
     }
@@ -96,8 +112,8 @@ final class LauncherModel {
         setupStep = .install
         perform {
             try await self.environment.saveLaunchProfile(self.profile)
-            try await self.environment.prepareFreeRuntime(archive: Assets.archive, sourceBottle: self.sourceBottle, freshInstall: self.freshInstall) { message in
-                Task { @MainActor in self.status = message }
+            try await self.environment.prepareFreeRuntime(archive: Assets.archive, sourceBottle: self.sourceBottle, freshInstall: self.freshInstall, downloadProgress: self.receiveDownloadProgress) { message in
+                Task { @MainActor in self.updateSetupStatus(message) }
             }
             await self.refresh()
             self.setupStep = self.battleNetInstalled ? .done : .client
@@ -105,7 +121,7 @@ final class LauncherModel {
     }
     func installBattleNet() {
         perform {
-            try await self.environment.installBattleNet { message in Task { @MainActor in self.status = message } }
+            try await self.environment.installBattleNet(downloadProgress: self.receiveDownloadProgress) { message in Task { @MainActor in self.updateSetupStatus(message) } }
             await self.refresh()
             self.status = "请在战网窗口完成安装，再返回检查安装结果"
         }
@@ -158,7 +174,7 @@ final class LauncherModel {
     }
     func repairRuntime() {
         perform {
-            try await self.environment.prepareFreeRuntime(archive: Assets.archive, repair: true) { message in Task { @MainActor in self.status = message } }
+            try await self.environment.prepareFreeRuntime(archive: Assets.archive, repair: true, downloadProgress: self.receiveDownloadProgress) { message in Task { @MainActor in self.updateSetupStatus(message) } }
             await self.refresh()
         }
     }
